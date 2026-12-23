@@ -126,10 +126,6 @@ export class QrRefundsService {
       );
     }
 
-    if (refundTransaction.status !== PaymentTransactionStatus.PENDING) {
-      throw new ConflictException('Refund transaction is not pending.');
-    }
-
     const originalTransaction = refundTransaction.originalTransaction;
 
     if (
@@ -179,9 +175,7 @@ export class QrRefundsService {
         },
         data: {
           providerRequestId: providerResult.providerRequestId,
-          providerReference:
-            providerResult.providerReference ??
-            originalTransaction.providerReference,
+          providerReference: providerResult.providerReference,
           status: PaymentTransactionStatus.PROCESSING,
         },
       });
@@ -324,11 +318,32 @@ export class QrRefundsService {
       },
     });
 
-    // Step 2: Find expired QR codes that have not been redeemed.
+    // Step 2: Find expired QR codes that:
+    // - Have no refund transaction yet, OR
+    // - Have a refund transaction that is still PENDING.
+    //
+    // Processing and reconciliation states are handled separately.
     const expiredQrCodes = await this.prisma.qrCode.findMany({
       where: {
         status: QrCodeStatus.EXPIRED,
         redeemedAt: null,
+        OR: [
+          {
+            transactions: {
+              none: {
+                type: PaymentTransactionType.REFUND,
+              },
+            },
+          },
+          {
+            transactions: {
+              some: {
+                type: PaymentTransactionType.REFUND,
+                status: PaymentTransactionStatus.PENDING,
+              },
+            },
+          },
+        ],
       },
       select: {
         id: true,
@@ -341,9 +356,11 @@ export class QrRefundsService {
       try {
         const refundTransaction = await this.createRefundTransaction(qrCode.id);
 
-        await this.processRefundTransaction(refundTransaction.id);
+        // Only pending refunds should be initiated.
+        if (refundTransaction.status === PaymentTransactionStatus.PENDING) {
+          await this.processRefundTransaction(refundTransaction.id);
+        }
       } catch (error) {
-        // Log the error and continue with the remaining QR codes.
         console.error(
           `Failed to process refund for QR code ${qrCode.id}:`,
           error,

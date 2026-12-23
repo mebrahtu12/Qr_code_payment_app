@@ -225,35 +225,54 @@ export class PaymentReconciliationService {
         }
 
         if (result.status === 'SUCCESS') {
-          const providerReference =
-            result.providerReference ?? transaction.providerReference;
-
-          if (!providerReference) {
-            await this.scheduleRetry(
-              transaction.id,
-              lockTime,
-              'Provider confirmed success but did not supply a transaction reference.',
-            );
-            continue;
-          }
-
           if (transaction.type === PaymentTransactionType.COLLECTION) {
+            const providerReference =
+              result.providerReference ?? transaction.providerReference;
+
+            if (!providerReference) {
+              await this.scheduleRetry(
+                transaction.id,
+                lockTime,
+                'Provider confirmed collection success but did not supply a reference.',
+              );
+              continue;
+            }
+
             await this.qrBatchesService.markCollectionSucceeded(
               transaction.id,
               providerReference,
             );
           } else if (transaction.type === PaymentTransactionType.PAYOUT) {
+            const providerReference =
+              result.providerReference ?? transaction.providerReference;
+
+            if (!providerReference) {
+              await this.scheduleRetry(
+                transaction.id,
+                lockTime,
+                'Provider confirmed payout success but did not supply a reference.',
+              );
+              continue;
+            }
+
             await this.qrRedemptionService.markPayoutSucceeded(
               transaction.id,
               providerReference,
             );
-          } else {
-            await this.scheduleRetry(
+          } else if (transaction.type === PaymentTransactionType.REFUND) {
+            if (!result.providerReference) {
+              await this.scheduleRetry(
+                transaction.id,
+                lockTime,
+                'Provider confirmed refund success without a refund reference.',
+              );
+              continue;
+            }
+
+            await this.qrRefundsService.markRefundSucceeded(
               transaction.id,
-              lockTime,
-              'Automatic reconciliation for this transaction type is not implemented.',
+              result.providerReference,
             );
-            continue;
           }
 
           await this.clearReconciliationState(transaction.id);
@@ -265,36 +284,19 @@ export class PaymentReconciliationService {
             await this.markCollectionFailed(transaction.id);
           } else if (transaction.type === PaymentTransactionType.PAYOUT) {
             await this.qrRedemptionService.markPayoutFailed(transaction.id);
-          } else {
-            await this.scheduleRetry(
-              transaction.id,
-              lockTime,
-              'Automatic failure handling for this transaction type is not implemented.',
-            );
-            continue;
+          } else if (transaction.type === PaymentTransactionType.REFUND) {
+            await this.qrRefundsService.markRefundFailed(transaction.id);
           }
 
           await this.clearReconciliationState(transaction.id);
-        } else if (transaction.type === PaymentTransactionType.REFUND) {
-          if (result.status === 'SUCCESS') {
-            if (!result.providerReference) {
-              await this.scheduleRetry(
-                transaction.id,
-                lockTime,
-                'Provider confirmed refund success without a provider reference.',
-              );
-
-              continue;
-            }
-
-            await this.qrRefundsService.markRefundSucceeded(
-              transaction.id,
-              result.providerReference,
-            );
-          } else if (result.status === 'FAILED') {
-            await this.qrRefundsService.markRefundFailed(transaction.id);
-          }
+          continue;
         }
+
+        await this.scheduleRetry(
+          transaction.id,
+          lockTime,
+          'Unhandled provider status returned by payment provider.',
+        );
       } catch (error) {
         const message =
           error instanceof Error

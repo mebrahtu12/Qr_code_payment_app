@@ -9,7 +9,7 @@ export class CreateQrBatchDto {
 
   @IsInt()
   @Min(1)
-  @Max(15)
+  @Max(100)
   quantity!: number;
 
   @IsEnum(PaymentProvider)

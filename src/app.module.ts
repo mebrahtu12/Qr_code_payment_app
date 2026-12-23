@@ -9,8 +9,8 @@ import { QrBatchesModule } from './qr-batches/qr-batches.module';
 import { PaymentsModule } from './payments/payments.module';
 import { PaymentWebhooksModule } from './payment-webhooks/payment-webhooks.module';
 import { ScheduleModule } from '@nestjs/schedule';
-import { QrRefundsService } from './qr-refunds/qr-refunds.service';
 import { QrRefundsModule } from './qr-refunds/qr-refunds.module';
+import { AdminModule } from './admin/admin.module';
 
 @Module({
   imports: [
@@ -27,7 +27,7 @@ import { QrRefundsModule } from './qr-refunds/qr-refunds.module';
     PaymentsModule,
     PaymentWebhooksModule,
     QrRefundsModule,
+    AdminModule,
   ],
-  providers: [QrRefundsService],
 })
 export class AppModule {}

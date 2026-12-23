@@ -30,40 +30,42 @@ export class QrBatchesService {
 
   private readonly presetAmounts = [15, 20, 25, 30];
 
-  private getPricing(amount: number, quantity: number) {
-    const minCustomAmount = Number(process.env.QR_MIN_CUSTOM_AMOUNT ?? 5);
+  private async getPricing(amount: number, quantity: number) {
+    const config = await this.prisma.paymentConfiguration.upsert({
+      where: { id: 'global' },
+      create: { id: 'global' },
+      update: {},
+    });
+    const minAmount = Number(config.minCustomAmount);
+    const maxAmount = Number(config.maxCustomAmount);
+    const feePercentage = Number(config.feePercentage);
+    const fixedFeePerQr = Number(config.fixedFeePerQr);
 
-    const maxCustomAmount = Number(process.env.QR_MAX_CUSTOM_AMOUNT ?? 5000);
-
-    const feePercentage = Number(process.env.QR_SERVICE_FEE_PERCENT ?? 0);
-
-    const fixedFeePerQr = Number(process.env.QR_SERVICE_FEE_FIXED ?? 0);
-
-    if (!Number.isFinite(amount) || amount <= 0 || amount > maxCustomAmount) {
-      throw new BadRequestException('Invalid QR amount.');
+    if (!Number.isFinite(amount) || amount <= 0) {
+      throw new BadRequestException('Amount must be greater than zero');
     }
 
-    const isPreset = this.presetAmounts.includes(amount);
+    const isPresetAmount = this.presetAmounts.includes(amount);
 
-    if (!isPreset && (amount < minCustomAmount || amount > maxCustomAmount)) {
+    if (!isPresetAmount && (amount < minAmount || amount > maxAmount)) {
       throw new BadRequestException(
-        `Custom QR amount must be between ${minCustomAmount} and ${maxCustomAmount} Birr.`,
+        `Custom amount must be between ${minAmount} and ${maxAmount} ETB`,
       );
     }
 
-    if (
-      !Number.isFinite(feePercentage) ||
-      feePercentage < 0 ||
-      !Number.isFinite(fixedFeePerQr) ||
-      fixedFeePerQr < 0
-    ) {
-      throw new BadRequestException('QR service fee configuration is invalid.');
+    if (!Number.isInteger(quantity) || quantity < 1) {
+      throw new BadRequestException('Quantity must be at least 1');
+    }
+
+    if (quantity > config.maxBatchQuantity) {
+      throw new BadRequestException(
+        `Maximum batch quantity is ${config.maxBatchQuantity}`,
+      );
     }
 
     const faceValue = amount * quantity;
 
     const percentageFee = (faceValue * feePercentage) / 100;
-
     const fixedFee = fixedFeePerQr * quantity;
 
     const serviceFee = Number((percentageFee + fixedFee).toFixed(2));
@@ -71,16 +73,15 @@ export class QrBatchesService {
     const totalAmount = Number((faceValue + serviceFee).toFixed(2));
 
     return {
-      faceValue: faceValue.toFixed(2),
-      serviceFee: serviceFee.toFixed(2),
-      totalAmount: totalAmount.toFixed(2),
+      faceValue,
+      serviceFee,
+      totalAmount,
     };
   }
-
   async create(userId: string, dto: CreateQrBatchDto) {
     const amount = Number(dto.amountPerQr);
 
-    const pricing = this.getPricing(amount, dto.quantity);
+    const pricing = await this.getPricing(amount, dto.quantity);
 
     const batchNumber = `BATCH-${randomUUID()}`;
     const transactionNumber = `PAY-${randomUUID()}`;
@@ -119,8 +120,6 @@ export class QrBatchesService {
       return { batch, transaction };
     });
 
-    // Initiate payment only after the batch and transaction
-    // have been successfully saved.
     const payment = await this.paymentsService.initiateCollection(
       result.transaction.id,
     );
@@ -251,7 +250,13 @@ export class QrBatchesService {
 
     const now = new Date();
 
-    const expiryDays = Number(process.env.QR_EXPIRY_DAYS ?? 30);
+    const config = await this.prisma.paymentConfiguration.upsert({
+      where: { id: 'global' },
+      create: { id: 'global' },
+      update: {},
+    });
+
+    const expiryDays = config.qrExpiryDays;
 
     if (!Number.isInteger(expiryDays) || expiryDays < 1) {
       throw new BadRequestException('QR expiration configuration is invalid.');
@@ -274,12 +279,17 @@ export class QrBatchesService {
             in: [
               PaymentTransactionStatus.PENDING,
               PaymentTransactionStatus.PROCESSING,
+              PaymentTransactionStatus.REQUIRES_RECONCILIATION,
             ],
           },
         },
         data: {
           status: PaymentTransactionStatus.SUCCEEDED,
           providerReference,
+          completedAt: now,
+          reconciliationLockedAt: null,
+          nextReconciliationAt: null,
+          reconciliationError: null,
         },
       });
 

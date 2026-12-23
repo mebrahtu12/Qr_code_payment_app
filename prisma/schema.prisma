@@ -338,3 +338,20 @@ model PaymentWebhookEvent {
   @@index([status, receivedAt])
   @@index([transactionId])
 }
+
+model PaymentConfiguration {
+  id String @id @default("global")
+
+  minCustomAmount Decimal @default(5) @db.Decimal(18, 2)
+  maxCustomAmount Decimal @default(5000) @db.Decimal(18, 2)
+
+  feePercentage Decimal @default(0) @db.Decimal(5, 2)
+  fixedFeePerQr Decimal @default(0) @db.Decimal(18, 2)
+
+  qrExpiryDays      Int @default(30)
+  expiryWarningDays Int @default(5)
+
+  maxBatchQuantity Int @default(15)
+
+  updatedAt DateTime @updatedAt
+}
