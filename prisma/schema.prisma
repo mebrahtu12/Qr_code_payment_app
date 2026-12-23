@@ -1,0 +1,340 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ===============================
+// ENUMS
+// ===============================
+
+enum UserRole {
+  USER
+  ADMIN
+}
+
+enum PaymentProvider {
+  TELEBIRR
+  CHAPA
+  CBE_BIRR
+  AWASH
+  BANK
+  OTHER
+}
+
+enum ReceivingAccountType {
+  MOBILE_MONEY
+  BANK_ACCOUNT
+}
+
+enum ReceivingAccountStatus {
+  PENDING
+  VERIFIED
+  REJECTED
+  DISABLED
+}
+
+enum QrBatchStatus {
+  PAYMENT_PENDING
+  PAID
+  GENERATING
+  COMPLETED
+  FAILED
+}
+
+enum QrCodeStatus {
+  AVAILABLE
+  PROCESSING
+  REDEEMED
+  EXPIRED
+  BLOCKED
+}
+
+enum PaymentTransactionType {
+  COLLECTION
+  PAYOUT
+  REFUND
+}
+
+enum PaymentTransactionStatus {
+  PENDING
+  PROCESSING
+  SUCCEEDED
+  FAILED
+  REQUIRES_RECONCILIATION
+}
+
+enum UserStatus {
+  PENDING_VERIFICATION
+  ACTIVE
+  INACTIVE
+  SUSPENDED
+}
+
+enum OtpPurpose {
+  PHONE_VERIFICATION
+  PASSWORD_RESET
+}
+
+enum NotificationType {
+  ACCOUNT_VERIFIED
+  ACCOUNT_REJECTED
+  ACCOUNT_DISABLED
+  DEFAULT_ACCOUNT_CHANGED
+}
+
+enum WebhookEventStatus {
+  RECEIVED
+  PROCESSING
+  PROCESSED
+  FAILED
+}
+
+// ================================
+// USER
+// ================================
+
+model User {
+  id           String     @id @default(cuid())
+  name         String
+  email        String?    @unique
+  phone        String?    @unique
+  passwordHash String
+  sex          String?
+  role         UserRole   @default(USER)
+  status       UserStatus @default(ACTIVE)
+
+  emailVerifiedAt DateTime?
+  phoneVerifiedAt DateTime?
+
+  receivingAccounts ReceivingAccount[]
+  qrBatches         QrBatch[]
+  generatedQrCodes  QrCode[]           @relation("QrGenerator")
+  receivedQrCodes   QrCode[]           @relation("QrReceiver")
+
+  transactions PaymentTransaction[] @relation("TransactionUser")
+
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+  otpVerifications OtpVerification[]
+  notifications    Notification[]
+
+  @@index([status])
+  @@index([createdAt])
+}
+
+// ================================
+// BANK / MOBILE MONEY ACCOUNTS
+// ================================
+
+model ReceivingAccount {
+  id            String                 @id @default(cuid())
+  userId        String
+  provider      PaymentProvider
+  accountType   ReceivingAccountType
+  accountName   String
+  accountNumber String
+  bankName      String?
+  status        ReceivingAccountStatus @default(PENDING)
+  isDefault     Boolean                @default(false)
+
+  verifiedAt DateTime?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  user            User                 @relation(fields: [userId], references: [id], onDelete: Restrict)
+  transactions    PaymentTransaction[] @relation("ReceivingAccountTransactions")
+  receivedQrCodes QrCode[]             @relation("QrReceivingAccount")
+
+  @@index([userId])
+  @@index([userId, isDefault])
+  @@index([status])
+}
+
+// ================================
+// QR BATCH
+// ================================
+
+model QrBatch {
+  id          String @id @default(cuid())
+  batchNumber String @unique
+  userId      String
+
+  amountPerQr Decimal @db.Decimal(18, 2)
+  quantity    Int
+  faceValue   Decimal @db.Decimal(18, 2)
+  serviceFee  Decimal @db.Decimal(18, 2)
+  totalAmount Decimal @db.Decimal(18, 2)
+
+  paymentProvider PaymentProvider
+  status          QrBatchStatus   @default(PAYMENT_PENDING)
+
+  paidAt    DateTime?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  user         User                 @relation(fields: [userId], references: [id], onDelete: Restrict)
+  qrCodes      QrCode[]
+  transactions PaymentTransaction[]
+
+  @@index([userId, createdAt])
+  @@index([status])
+}
+
+// ================================
+// INDIVIDUAL QR CODE
+// ================================
+
+model QrCode {
+  id           String @id @default(cuid())
+  serialNumber String @unique
+  batchId      String
+  generatorId  String
+
+  amount Decimal      @db.Decimal(18, 2)
+  status QrCodeStatus @default(AVAILABLE)
+
+  // Secure opaque reference for QR content.
+  publicId  String @unique
+  tokenHash String @unique
+
+  receiverId         String?
+  receivingAccountId String?
+  tokenEncrypted     String?
+
+  generatedAt DateTime  @default(now())
+  expiresAt   DateTime
+  redeemedAt  DateTime?
+  deletedAt   DateTime?
+
+  batch     QrBatch @relation(fields: [batchId], references: [id], onDelete: Restrict)
+  generator User    @relation("QrGenerator", fields: [generatorId], references: [id], onDelete: Restrict)
+  receiver  User?   @relation("QrReceiver", fields: [receiverId], references: [id], onDelete: Restrict)
+
+  receivingAccount ReceivingAccount? @relation("QrReceivingAccount", fields: [receivingAccountId], references: [id], onDelete: Restrict)
+
+  transactions PaymentTransaction[]
+
+  @@index([generatorId, status])
+  @@index([receiverId])
+  @@index([expiresAt, status])
+  @@index([batchId])
+}
+
+// ================================
+// PAYMENT TRANSACTIONS
+// ================================
+
+model PaymentTransaction {
+  id String @id @default(cuid())
+
+  transactionNumber String                   @unique
+  type              PaymentTransactionType
+  status            PaymentTransactionStatus @default(PENDING)
+
+  provider          PaymentProvider
+  providerReference String?
+  idempotencyKey    String          @unique
+
+  amount     Decimal @db.Decimal(18, 2)
+  serviceFee Decimal @default(0) @db.Decimal(18, 2)
+
+  userId              String
+  batchId             String?
+  qrCodeId            String?
+  receivingAccountId  String?
+  providerRequestId   String?
+  providerCheckoutUrl String?
+
+  description String?
+
+  initiatedAt            DateTime              @default(now())
+  completedAt            DateTime?
+  createdAt              DateTime              @default(now())
+  updatedAt              DateTime              @updatedAt
+  webhookEvents          PaymentWebhookEvent[]
+  reconciliationAttempts Int                   @default(0)
+  reconciliationLockedAt DateTime?
+  nextReconciliationAt   DateTime?
+  lastReconciliationAt   DateTime?
+  reconciliationError    String?
+  originalTransactionId  String?
+  originalTransaction    PaymentTransaction?   @relation("OriginalRefundTransaction", fields: [originalTransactionId], references: [id], onDelete: Restrict)
+  refundTransactions     PaymentTransaction[]  @relation("OriginalRefundTransaction")
+
+  user User @relation("TransactionUser", fields: [userId], references: [id], onDelete: Restrict)
+
+  batch QrBatch? @relation(fields: [batchId], references: [id], onDelete: Restrict)
+
+  qrCode QrCode? @relation(fields: [qrCodeId], references: [id], onDelete: Restrict)
+
+  receivingAccount ReceivingAccount? @relation("ReceivingAccountTransactions", fields: [receivingAccountId], references: [id], onDelete: Restrict)
+
+  @@index([userId, createdAt])
+  @@index([type, status])
+  @@index([providerReference])
+  @@index([batchId])
+  @@index([status, nextReconciliationAt])
+  @@index([reconciliationLockedAt])
+  @@index([qrCodeId])
+  @@index([originalTransactionId])
+}
+
+model OtpVerification {
+  id       String     @id @default(cuid())
+  userId   String
+  purpose  OtpPurpose
+  codeHash String
+
+  expiresAt   DateTime
+  attempts    Int      @default(0)
+  maxAttempts Int      @default(5)
+
+  consumedAt DateTime?
+  createdAt  DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, purpose, createdAt])
+  @@index([expiresAt, consumedAt])
+}
+
+model Notification {
+  id        String           @id @default(cuid())
+  userId    String
+  type      NotificationType
+  title     String
+  message   String
+  isRead    Boolean          @default(false)
+  readAt    DateTime?
+  createdAt DateTime         @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isRead, createdAt])
+  @@index([createdAt])
+}
+
+model PaymentWebhookEvent {
+  id              String             @id @default(cuid())
+  provider        PaymentProvider
+  providerEventId String
+  eventType       String
+  payload         Json
+  status          WebhookEventStatus @default(RECEIVED)
+
+  transactionId String?
+  errorMessage  String?
+
+  receivedAt  DateTime  @default(now())
+  processedAt DateTime?
+
+  transaction PaymentTransaction? @relation(fields: [transactionId], references: [id], onDelete: Restrict)
+
+  @@unique([provider, providerEventId])
+  @@index([status, receivedAt])
+  @@index([transactionId])
+}
