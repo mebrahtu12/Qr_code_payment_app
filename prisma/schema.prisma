@@ -23,6 +23,7 @@ enum PaymentProvider {
   AWASH
   BANK
   OTHER
+  DEV_MOCK
 }
 
 enum ReceivingAccountType {

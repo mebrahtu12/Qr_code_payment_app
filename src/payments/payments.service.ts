@@ -23,6 +23,7 @@ import { PrismaService } from '../prisma/prisma.service';
 
 import { TelebirrProvider } from './providers/telebirr.provider';
 import { ChapaProvider } from './providers/chapa.provider';
+import { DevelopmentProvider } from './providers/development.provider';
 
 @Injectable()
 export class PaymentsService {
@@ -31,6 +32,7 @@ export class PaymentsService {
     private readonly config: ConfigService,
     private readonly telebirrProvider: TelebirrProvider,
     private readonly chapaProvider: ChapaProvider,
+    private readonly developmentProvider: DevelopmentProvider,
   ) {}
 
   private getProvider(provider: PaymentProvider) {
@@ -40,6 +42,14 @@ export class PaymentsService {
 
       case PaymentProvider.CHAPA:
         return this.chapaProvider;
+
+      case PaymentProvider.DEV_MOCK:
+        if (this.config.get<string>('NODE_ENV') === 'production') {
+          throw new ServiceUnavailableException(
+            'Development mock payment provider is disabled in production.',
+          );
+        }
+        return this.developmentProvider;
 
       default:
         throw new ServiceUnavailableException(
@@ -164,6 +174,85 @@ export class PaymentsService {
     const adapter = this.getProvider(provider);
 
     return adapter.initiateRefund(input);
+  }
+
+  async initiatePayout(transactionId: string) {
+    const transaction = await this.prisma.paymentTransaction.findUnique({
+      where: { id: transactionId },
+    });
+
+    if (!transaction) {
+      throw new NotFoundException('Payout transaction not found.');
+    }
+
+    if (transaction.type !== PaymentTransactionType.PAYOUT) {
+      throw new BadRequestException(
+        'Only payout transactions can initiate payouts.',
+      );
+    }
+
+    if (transaction.status !== PaymentTransactionStatus.PROCESSING) {
+      throw new ConflictException(
+        'Payout transaction is not in a processing state.',
+      );
+    }
+
+    if (!transaction.receivingAccountId) {
+      throw new BadRequestException(
+        'Payout transaction has no receiving account.',
+      );
+    }
+
+    const receivingAccount = await this.prisma.receivingAccount.findUnique({
+      where: { id: transaction.receivingAccountId },
+    });
+
+    if (!receivingAccount) {
+      throw new NotFoundException('Receiving account not found.');
+    }
+
+    if (receivingAccount.status !== 'VERIFIED') {
+      throw new BadRequestException('Receiving account is not verified.');
+    }
+
+    const provider = this.getProvider(transaction.provider);
+
+    try {
+      const result = await provider.initiatePayout({
+        transactionNumber: transaction.transactionNumber,
+        idempotencyKey: transaction.idempotencyKey,
+        accountNumber: receivingAccount.accountNumber,
+        accountHolderName: receivingAccount.accountName,
+        amount: transaction.amount.toString(),
+        currency: 'ETB',
+        description: transaction.description ?? 'QR redemption payout',
+      });
+
+      return await this.prisma.paymentTransaction.update({
+        where: { id: transaction.id },
+        data: {
+          providerRequestId: result.providerRequestId,
+          providerReference: result.providerReference,
+        },
+      });
+    } catch (error) {
+      await this.prisma.paymentTransaction.updateMany({
+        where: {
+          id: transaction.id,
+          status: PaymentTransactionStatus.PROCESSING,
+        },
+        data: {
+          status: PaymentTransactionStatus.REQUIRES_RECONCILIATION,
+          reconciliationError:
+            error instanceof Error
+              ? error.message.slice(0, 1000)
+              : 'Unknown payout initiation error.',
+          nextReconciliationAt: new Date(),
+        },
+      });
+
+      throw error;
+    }
   }
 
   async getPaymentStatus(userId: string, transactionNumber: string) {

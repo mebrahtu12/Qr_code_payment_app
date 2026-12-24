@@ -5,6 +5,8 @@ import type {
   InitiateCollectionResult,
   PaymentProviderAdapter,
   CheckTransactionStatusInput,
+  InitiatePayoutInput,
+  InitiatePayoutResult,
   CheckTransactionStatusResult,
   InitiateRefundInput,
   InitiateRefundResult,
@@ -25,6 +27,13 @@ export class TelebirrProvider implements PaymentProviderAdapter {
 
     throw new ServiceUnavailableException(
       'Telebirr payment integration is not configured yet.',
+    );
+  }
+  initiatePayout(input: InitiatePayoutInput): Promise<InitiatePayoutResult> {
+    void input;
+
+    throw new ServiceUnavailableException(
+      'Payout integration is not configured yet.',
     );
   }
 

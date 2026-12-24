@@ -8,6 +8,7 @@ import {
 import { createHash, randomUUID } from 'crypto';
 
 import { PrismaService } from '../prisma/prisma.service';
+import { PaymentsService } from '../payments/payments.service';
 
 import {
   QrCodeStatus,
@@ -21,7 +22,10 @@ import { ConfirmRedemptionDto } from './dto/confirm-redemption.dto';
 
 @Injectable()
 export class QrRedemptionService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly paymentsService: PaymentsService,
+  ) {}
 
   private hashQrToken(token: string): string {
     return createHash('sha256').update(token).digest('hex');
@@ -182,6 +186,7 @@ export class QrRedemptionService {
           },
         });
       });
+      await this.paymentsService.initiatePayout(transaction.id);
 
       return {
         message: 'QR code reserved successfully. Payout processing is pending.',

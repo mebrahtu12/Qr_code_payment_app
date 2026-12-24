@@ -6,6 +6,8 @@ import type {
   PaymentProviderAdapter,
   CheckTransactionStatusInput,
   CheckTransactionStatusResult,
+  InitiatePayoutInput,
+  InitiatePayoutResult,
   InitiateRefundInput,
   InitiateRefundResult,
 } from '../interfaces/payment-provider.interface';
@@ -23,6 +25,13 @@ export class ChapaProvider implements PaymentProviderAdapter {
 
     throw new ServiceUnavailableException(
       'Chapa payment integration is not configured yet.',
+    );
+  }
+  initiatePayout(input: InitiatePayoutInput): Promise<InitiatePayoutResult> {
+    void input;
+
+    throw new ServiceUnavailableException(
+      'Payout integration is not configured yet.',
     );
   }
   checkTransactionStatus(

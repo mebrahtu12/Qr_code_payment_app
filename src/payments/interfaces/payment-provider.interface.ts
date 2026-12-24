@@ -23,6 +23,8 @@ export interface PaymentProviderAdapter {
     input: CheckTransactionStatusInput,
   ): Promise<CheckTransactionStatusResult>;
   initiateRefund(input: InitiateRefundInput): Promise<InitiateRefundResult>;
+
+  initiatePayout(input: InitiatePayoutInput): Promise<InitiatePayoutResult>;
 }
 export interface CheckTransactionStatusInput {
   transactionNumber: string;
@@ -52,6 +54,21 @@ export interface InitiateRefundInput {
 }
 
 export interface InitiateRefundResult {
+  providerRequestId: string;
+  providerReference: string | null;
+  message: string;
+}
+export interface InitiatePayoutInput {
+  transactionNumber: string;
+  idempotencyKey: string;
+  accountNumber: string;
+  accountHolderName: string;
+  amount: string;
+  currency: 'ETB';
+  description: string;
+}
+
+export interface InitiatePayoutResult {
   providerRequestId: string;
   providerReference: string | null;
   message: string;
